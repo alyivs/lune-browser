@@ -1,7 +1,6 @@
 package app.lune;
 
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -73,11 +72,11 @@ final class AdBlocker {
 
     /** The two lists swap together: one object avoids blocking with the new list while allowing with the old one. */
     private static final class Lists {
-        final Set<String> block;
-        final Set<String> allow;
+        final HostSet block;
+        final HostSet allow;
         final int gen;
 
-        Lists(Set<String> block, Set<String> allow, int gen) {
+        Lists(HostSet block, HostSet allow, int gen) {
             this.block = block;
             this.allow = allow;
             this.gen = gen;
@@ -85,7 +84,7 @@ final class AdBlocker {
     }
 
     private static final java.util.concurrent.atomic.AtomicInteger LIST_GEN = new java.util.concurrent.atomic.AtomicInteger();
-    private static volatile Lists lists = new Lists(Collections.emptySet(), Collections.emptySet(), 0);
+    private static volatile Lists lists = new Lists(HostSet.EMPTY, HostSet.EMPTY, 0);
 
     /**
      * Decision for each host that doesn't depend on the full address (lists, exceptions and fixed prefixes/domains):
@@ -124,7 +123,7 @@ final class AdBlocker {
         return cosmetic.size();
     }
 
-    static void setLists(Set<String> block, Set<String> allow) {
+    static void setLists(HostSet block, HostSet allow) {
         // Same set objects as already active (FilterLists re-publishing its merged lists on a repeat load):
         // bumping the generation and clearing the host cache would only force every host to be re-decided.
         Lists cur = lists;
@@ -265,10 +264,10 @@ final class AdBlocker {
             return hit & 0xFF;
         }
         int f = 0;
-        if (inSet(L.allow, h)) {
+        if (L.allow.containsHost(h)) {
             f |= 1;
         } else {
-            if (inSet(L.block, h)) {
+            if (L.block.containsHost(h)) {
                 f |= 2;
             }
             if (h.startsWith("ads.") || h.startsWith("ad.")

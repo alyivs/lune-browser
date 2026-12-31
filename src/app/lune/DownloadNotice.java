@@ -175,6 +175,16 @@ final class DownloadNotice {
         Downloader.watcher = null;
     }
 
+    /** That screen is gone: a notice still on it must not keep it in memory. A notice on a newer screen stays. */
+    static void forget(android.content.Context act) {
+        if (shown != null && shown.getContext() == act) {
+            shown = null;
+            fake = null;
+            looping = false;
+            Downloader.watcher = null;
+        }
+    }
+
     /** A real download started. */
     static void start(MainActivity act, FrameLayout host) {
         fake = null;

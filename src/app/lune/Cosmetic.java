@@ -14,8 +14,9 @@ import java.util.Set;
  * only go to the page when it uses that name; sending all of them would weigh on every site.
  */
 final class Cosmetic {
-    private final Set<String> simple = new HashSet<>();
-    private final Map<String, List<String>> byToken = new HashMap<>();
+    /** Only while building: finish() turns these two into the index and lets them go. */
+    private Set<String> simple = new HashSet<>();
+    private Map<String, List<String>> byToken = new HashMap<>();
     private final Set<String> always = new HashSet<>();
     private final Map<String, List<String>> hide = new HashMap<>();
     private final Map<String, List<String>> unhide = new HashMap<>();
@@ -50,8 +51,6 @@ final class Cosmetic {
 
     /** Open-addressing index over the finished rules, for looking tokens up by range (no substring per token). */
     private volatile Index index;
-    /** Set if rules are added after finish(): match() then uses the original maps until the next finish(). */
-    private volatile boolean indexStale;
     private int count;
     /** The domain names above the host already built: the same site repeats on every batch of rules. */
     private final java.util.concurrent.ConcurrentHashMap<String, List<String>> keyCache = new java.util.concurrent.ConcurrentHashMap<>();
@@ -134,9 +133,6 @@ final class Cosmetic {
     }
 
     void add(String line) {
-        if (index != null) {
-            indexStale = true;
-        }
         if (line.length() > 3 && line.charAt(0) == '@' && line.charAt(2) == ' ') {
             char kind = line.charAt(1);
             (kind == 'g' ? noGeneric : kind == 's' ? noSpecific : off).add(line.substring(3));
@@ -206,7 +202,7 @@ final class Cosmetic {
         map.computeIfAbsent(key, k -> new ArrayList<>(2)).add(value);
     }
 
-    /** Call after the last rule and before use. */
+    /** Call once, after the last rule and before use. */
     Cosmetic finish() {
         List<String> everywhere = unhide.remove("");
         if (everywhere != null) {
@@ -224,6 +220,8 @@ final class Cosmetic {
         alwaysCss = css.toString();
         plainCss = "g" + alwaysCss;
         buildIndex();
+        simple = null;
+        byToken = null;
         return this;
     }
 
@@ -232,7 +230,6 @@ final class Cosmetic {
         int keys = simple.size() + byToken.size();
         if (keys == 0) {
             index = null;
-            indexStale = false;
             return;
         }
         int cap = 16;
@@ -264,7 +261,6 @@ final class Cosmetic {
             }
         }
         index = new Index(table, mask);
-        indexStale = false;
     }
 
     private static int slotFor(String key, int mask) {
@@ -428,18 +424,12 @@ final class Cosmetic {
 
     /** CSS of the generic rules that use these classes and ids (".a" and "#b", one per line). */
     String match(String host, String tokens) {
-        if (simple.isEmpty() && byToken.isEmpty()) {
-            return "";
-        }
         Index ix = index;
-        if (ix != null && !indexStale) {
-            return matchIndexed(host, tokens, ix);
-        }
-        return matchByMaps(host, tokens);
+        return ix == null ? "" : matchIndexed(host, tokens, ix);
     }
 
     /**
-     * Same walk as matchByMaps, but each token is hashed and compared by range inside the batch string:
+     * Each token is hashed and compared by range inside the batch string:
      * no substring (and no HashMap key) is allocated for the tokens that miss, which are most of them.
      * The hash is String.hashCode over the token range, probed exactly as buildIndex placed the entries.
      */
@@ -489,53 +479,6 @@ final class Cosmetic {
                         css = new StringBuilder();
                     }
                     rule(css, hit.token);
-                }
-                for (String s : more) {
-                    if (!except.contains(s)) {
-                        if (css == null) {
-                            css = new StringBuilder();
-                        }
-                        rule(css, s);
-                    }
-                }
-            }
-            if (end == n) {
-                break;
-            }
-            start = end + 1;
-        }
-        return css == null ? "" : css.toString();
-    }
-
-    private String matchByMaps(String host, String tokens) {
-        Set<String> except = null;
-        StringBuilder css = null;
-        int n = tokens.length();
-        int start = 0;
-        while (start <= n) {
-            int end = tokens.indexOf('\n', start);
-            if (end < 0) {
-                end = n;
-            }
-            if (end > start) {
-                String t = tokens.substring(start, end);
-                List<String> more = byToken.getOrDefault(t, Collections.emptyList());
-                boolean plain = simple.contains(t);
-                if (!plain && more.isEmpty()) {
-                    if (end == n) {
-                        break;
-                    }
-                    start = end + 1;
-                    continue;
-                }
-                if (except == null) {
-                    except = exceptionsFor(host);
-                }
-                if (plain && !except.contains(t)) {
-                    if (css == null) {
-                        css = new StringBuilder();
-                    }
-                    rule(css, t);
                 }
                 for (String s : more) {
                     if (!except.contains(s)) {

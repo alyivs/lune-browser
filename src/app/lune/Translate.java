@@ -18,19 +18,30 @@ final class Translate {
             var skip={SCRIPT:1,STYLE:1,NOSCRIPT:1,CODE:1,PRE:1,TEXTAREA:1,INPUT:1,SVG:1};
             t=window.__neonTr={on:true,next:1,pending:{},orig:new Map(),seen:new WeakSet(),queue:[],timer:0};
             t.send=function(batch){var id=t.next++;t.pending[id]=batch;LuneTr.translate(id,JSON.stringify(batch.map(function(n){return n.nodeValue.trim();})));};
+            // The native getter: in a form, a field named "parentNode" would take the property's place.
+            var parentOf=Object.getOwnPropertyDescriptor(Node.prototype,'parentNode').get;
             t.scan=function(root){
               if(!root)return;
-              var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,function(n){
-                var p=n.parentNode;
+              // Texts share their ancestors: each one is examined once per scan.
+              var known=new Map();
+              function skipped(p){
+                var path=[],r=false;
                 while(p&&p!==body&&p!==document.documentElement){
+                  if(known.has(p)){r=known.get(p);break;}
+                  path.push(p);
                   if(p.nodeType===1){
-                    var tag=p.nodeName.toUpperCase();
-                    if(skip[tag]||p.isContentEditable)return 2;
-                    if(p.classList&&(p.classList.contains('notranslate')||p.classList.contains('nm-layer')||p.classList.contains('nm-fab')))return 2;
-                    if(p.getAttribute&&p.getAttribute('translate')==='no')return 2;
+                    r=!!(skip[p.nodeName.toUpperCase()]||p.isContentEditable
+                      ||(p.classList&&(p.classList.contains('notranslate')||p.classList.contains('nm-layer')||p.classList.contains('nm-fab')))
+                      ||(p.getAttribute&&p.getAttribute('translate')==='no'));
+                    if(r)break;
                   }
-                  p=p.parentNode;
+                  p=parentOf.call(p);
                 }
+                path.forEach(function(x){known.set(x,r);});
+                return r;
+              }
+              var w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,function(n){
+                if(skipped(n.parentNode))return 2;
                 if(t.seen.has(n))return 2;
                 var v=n.nodeValue.trim();
                 return v.length>0&&/\\p{L}/u.test(v)?1:2;

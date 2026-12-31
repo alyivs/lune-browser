@@ -165,17 +165,20 @@ public final class App extends Application {
         try {
             Thread warm = new Thread(() -> {
                 try {
-                    Thread.currentThread().setPriority(Thread.MIN_PRIORITY);
                     // The preference handles were already requested on the main thread above; this waits for the load.
                     Store.prefs(this);
-                    // Smallest caches read while buildUi()/onResume run: warm them before the heavier work below.
+                    // Caches read while buildUi()/onResume run. At normal priority: parsing holds the same Store and
+                    // Downloader locks the screen asks for, and a thread left without CPU would make it wait.
                     Store.favs(this);
                     Store.history(this);
+                    Downloader.items(this);
+                    // Usage time: before, the first tick after opening parsed it on the main thread.
+                    Store.useMs(this);
+                    Thread.currentThread().setPriority(Thread.MIN_PRIORITY);
                     // Profile and bar photo: decoded off the main thread.
                     Ui.warm(this);
                     // The home page (html already with the theme colors) ready for the first WebView.
                     Home.warm(this);
-                    Downloader.items(this);
                 } catch (Throwable ignored) {
                 }
             }, "b2-warm");

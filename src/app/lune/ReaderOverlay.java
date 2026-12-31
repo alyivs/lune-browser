@@ -835,8 +835,9 @@ final class ReaderOverlay extends FrameLayout {
                 + "if(bar){addEventListener('scroll',function(){if(!pend)pend=requestAnimationFrame(prog);},{passive:true});prog();}"
                 // Pinch: changes the font size, keeping the same passage on screen.
                 + "var moved=false,done=false,endT=0;addEventListener('touchmove',function(){moved=true;},{passive:true});"
-                + "addEventListener('scroll',function(){if(!moved||done||!Reader.queued())return;clearTimeout(endT);"
-                + "if(innerHeight+scrollY>=document.documentElement.scrollHeight-6){endT=setTimeout(function(){if(done||innerHeight+scrollY<document.documentElement.scrollHeight-6)return;done=true;say('Next news…');setTimeout(function(){Reader.end();},500);},900);}},{passive:true});"
+                // Asking the app about the queue stops the page until it answers: only at the end, not on every scroll event.
+                + "addEventListener('scroll',function(){if(!moved||done)return;clearTimeout(endT);"
+                + "if(innerHeight+scrollY>=document.documentElement.scrollHeight-6&&Reader.queued()){endT=setTimeout(function(){if(done||innerHeight+scrollY<document.documentElement.scrollHeight-6)return;done=true;say('Next news…');setTimeout(function(){Reader.end();},500);},900);}},{passive:true});"
                 + "window.__auto=" + autoTranslate + ";"
                 + "window.__pinch=" + pinch + ";window.__size=function(p){size=p;};"
                 + "var d0=0,s0=0,y0=0;function dist(e){var a=e.touches[0],b=e.touches[1];return Math.hypot(a.clientX-b.clientX,a.clientY-b.clientY);}"

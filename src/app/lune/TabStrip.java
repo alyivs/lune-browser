@@ -39,7 +39,8 @@ final class TabStrip extends FrameLayout {
     private boolean sessionSet;
     private Tab drawnActive;
     /** The tabs already built, with the look they had: only the one that changed is rebuilt. */
-    private java.util.Map<Tab, Object[]> kept = new java.util.IdentityHashMap<>();
+    private final java.util.Map<Tab, Object[]> kept = new java.util.IdentityHashMap<>();
+    private final java.util.List<Tab> drawnTabs = new java.util.ArrayList<>();
     /** Reused view list and signature: they used to be allocated on every title change. */
     private final java.util.List<View> want = new java.util.ArrayList<>();
     /** Label/host read in the signature pass, handed to chip() so a rebuilt chip does not read them again. */
@@ -176,7 +177,7 @@ final class TabStrip extends FrameLayout {
             lbls.add(lbl);
             hosts.add(host);
         }
-        if (Tab.sigEq(sig, drawn)) {
+        if (!Tab.updateViewCache(drawnTabs, tabs, kept) && Tab.sigEq(sig, drawn)) {
             return;
         }
         // null means someone touched the tabs' look directly: none can be reused
@@ -186,13 +187,6 @@ final class TabStrip extends FrameLayout {
         drawn = sig.toString();
         activeChip = null;
         updateSession(active != null && active.incognito);
-        // removes only the closed tabs from the map: the rest stay in the same place
-        java.util.Iterator<Tab> it = kept.keySet().iterator();
-        while (it.hasNext()) {
-            if (!tabs.contains(it.next())) {
-                it.remove();
-            }
-        }
         want.clear();
         want.add(session);
         want.add(updateBtn);
@@ -206,12 +200,24 @@ final class TabStrip extends FrameLayout {
             at++;
             // The chip face is only built now that the signature is known to have changed.
             boolean named = names == 2 || names == 1 && t == active;
-            String face = lbl + '\n' + host + '\n' + t.loading + t.incognito + (t == active) + named;
+            String face = (named ? lbl : "") + '\n' + host + '\n' + t.loading + t.incognito + (t == active) + named;
             boolean cur = t == active;
             Object[] old = kept.get(t);
             View chip;
             if (old != null && old[0].equals(face)) {
                 chip = (View) old[1];
+                if (!lbl.equals(chip.getContentDescription())) {
+                    // An unnamed chip needs only its spoken label updated.
+                    chip.setContentDescription(lbl);
+                    View mark = ((FrameLayout) chip).getChildAt(0);
+                    if (mark instanceof ImageView favicon && favicon.getDrawable() == null) {
+                        String site = Tab.noWww(host);
+                        // The page may have supplied an icon after the initial lookup missed.
+                        if (Favicons.peek(site) != null) {
+                            bindFavicon(act, site, favicon);
+                        }
+                    }
+                }
             } else {
                 chip = chip(t, cur, lbl, host, named, chipLook);
                 if (old != null) {
@@ -247,32 +253,7 @@ final class TabStrip extends FrameLayout {
         want.add(plus);
         // The "close the others" button only appears when there's more than one tab to close.
         closeOthers.setVisibility(tabs.size() > 1 ? VISIBLE : GONE);
-        // Only touches the strip when something actually changed: the rest stays built and the fixed buttons are the same.
-        boolean same = row.getChildCount() == want.size();
-        if (same) {
-            for (int i = 0; i < want.size(); i++) {
-                if (row.getChildAt(i) != want.get(i)) {
-                    same = false;
-                    break;
-                }
-            }
-        }
-        if (!same) {
-            if (row.getChildCount() == want.size()) {
-                // Same number of children: swaps only the changed chip instead of detaching and reattaching all of them.
-                for (int i = 0; i < want.size(); i++) {
-                    if (row.getChildAt(i) != want.get(i)) {
-                        row.removeViewAt(i);
-                        row.addView(want.get(i), i);
-                    }
-                }
-            } else {
-                row.removeAllViews();
-                for (View v : want) {
-                    row.addView(v);
-                }
-            }
-        }
+        Ui.syncChildren(row, want);
         boolean moved = active != drawnActive;
         drawnActive = active;
         if (moved) {
@@ -469,13 +450,7 @@ final class TabStrip extends FrameLayout {
         } else {
             ImageView fav = new ImageView(c);
             fav.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            Favicons.into(c, host, fav, () -> {
-                // a black drawing with no background would vanish on a dark bar
-                android.graphics.Bitmap b = Favicons.peek(host);
-                if (!Ui.light() && b != null && Planet.darkGlyph(b)) {
-                    fav.setColorFilter(Ui.TEXT, android.graphics.PorterDuff.Mode.SRC_IN);
-                }
-            });
+            bindFavicon(c, host, fav);
             Ui.clip(fav, Math.round(4 * u));
             mark = fav;
         }
@@ -503,6 +478,16 @@ final class TabStrip extends FrameLayout {
         }
         chip.setLayoutParams(new LinearLayout.LayoutParams(named ? ViewGroup.LayoutParams.WRAP_CONTENT : zone, ViewGroup.LayoutParams.MATCH_PARENT));
         return chip;
+    }
+
+    private static void bindFavicon(Context c, String host, ImageView fav) {
+        Favicons.into(c, host, fav, () -> {
+            // A black glyph would disappear against a dark bar.
+            android.graphics.Bitmap b = Favicons.peek(host);
+            if (!Ui.light() && b != null && Planet.darkGlyph(b)) {
+                fav.setColorFilter(Ui.TEXT, android.graphics.PorterDuff.Mode.SRC_IN);
+            }
+        });
     }
 
     private static FrameLayout.LayoutParams spot(int size, int zone, boolean named) {

@@ -145,15 +145,12 @@ final class Tab {
         }
     };
 
-    /** The home screen bridge only needs the main screen: one instance serves all of its tabs. */
-    private static java.lang.ref.WeakReference<MainActivity> homeAct;
+    /** The home screen bridge only saves a preference: one instance on the app context serves all tabs without holding a screen. */
     private static Home.Bridge homeBridgeInstance;
 
     private static synchronized Home.Bridge homeBridge(MainActivity a) {
-        MainActivity prev = homeAct == null ? null : homeAct.get();
-        if (homeBridgeInstance == null || prev != a) {
-            homeAct = new java.lang.ref.WeakReference<>(a);
-            homeBridgeInstance = new Home.Bridge(a);
+        if (homeBridgeInstance == null) {
+            homeBridgeInstance = new Home.Bridge(a.getApplicationContext());
         }
         return homeBridgeInstance;
     }
@@ -928,6 +925,7 @@ final class Tab {
 
     void destroy() {
         snap = null;
+        ImagePicker.forget(this);
         if (web != null) {
             cancelPageTasks(web);
             release(web);
@@ -942,7 +940,10 @@ final class Tab {
         if (incognito) {
             return null;
         }
-        String u = web != null && web.getUrl() != null ? web.getUrl() : url;
+        String u = web == null ? null : web.getUrl();
+        if (u == null) {
+            u = url;
+        }
         if (u != null && u.startsWith("http")) {
             return u;
         }
@@ -1101,7 +1102,7 @@ if(/^https?:/.test(s)&&B.hideBlocked(s,top))t.style.setProperty('display','none'
 document.addEventListener('error',gone,true);
 document.addEventListener('load',gone,true);
 if(!generic){document.addEventListener('DOMContentLoaded',keep);return;}
-var seen=new Set(),fresh=[],queue=[],timer=0;
+var S=Set,parentOf=Object.getOwnPropertyDescriptor(Node.prototype,'parentNode').get,findAll=Element.prototype.querySelectorAll,seen=new S(),fresh=[],queue=[],timer=0;
 function note(t){if(!seen.has(t)){seen.add(t);fresh.push(t);}}
 function see(el){
 if(el.id&&typeof el.id==='string')note('#'+el.id);
@@ -1113,8 +1114,10 @@ function early(){if(soon)flush();}
 function flush(){
 clearTimeout(timer);timer=0;soon=false;
 var q=queue;queue=[];
+// While parsing, a node and all its descendants arrive queued: whoever has the parent here is read by the parent's scan.
+if(q.length>1){var all=new S(q);q=[];all.forEach(function(el){if(!all.has(parentOf.call(el)))q.push(el);});}
 if(q.length>300)q=[document.documentElement];
-q.forEach(function(el){if(!el||!el.isConnected)return;see(el);el.querySelectorAll('[id],[class]').forEach(see);});
+q.forEach(function(el){if(!el||!el.isConnected)return;see(el);findAll.call(el,'[id],[class]').forEach(see);});
 if(fresh.length){
 var more=B.hideMatch(host,fresh.join('\\n'));
 fresh=[];
@@ -1669,6 +1672,28 @@ queue.push(document.documentElement);flush();
                 return false;
             }
         }
+        return true;
+    }
+
+    /** Detects tab replacements and moves even when the rendered signatures match. */
+    static boolean updateViewCache(java.util.List<Tab> drawnTabs, java.util.List<Tab> tabs,
+                                   java.util.Map<Tab, ?> kept) {
+        if (drawnTabs.size() == tabs.size()) {
+            int i = 0;
+            while (i < tabs.size() && drawnTabs.get(i) == tabs.get(i)) {
+                i++;
+            }
+            if (i == tabs.size()) {
+                return false;
+            }
+        }
+        if (!kept.isEmpty()) {
+            java.util.Set<Tab> live = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>(tabs.size()));
+            live.addAll(tabs);
+            kept.keySet().retainAll(live);
+        }
+        drawnTabs.clear();
+        drawnTabs.addAll(tabs);
         return true;
     }
 

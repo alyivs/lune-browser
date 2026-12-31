@@ -58,6 +58,11 @@ final class ImagePicker {
         };
     }
 
+    /** Memory is short: keeps only the latest thumbnails (they come from the network, so not all of them go). */
+    static void trim() {
+        SEEN.trimToSize(16 * 1024);
+    }
+
     /** Separate from thumbnails, so sizes don't hold back images. */
     private static final ExecutorService SIZES = Executors.newFixedThreadPool(4);
     private static final int BOORU_AHEAD = 60;
@@ -363,6 +368,11 @@ final class ImagePicker {
     }
 
     private static final Map<String, Cached> CACHE = new LinkedHashMap<>();
+
+    /** The tab was torn down: its saved reads can't be used anymore and would keep it (and the screen) in memory. */
+    static void forget(Tab t) {
+        CACHE.values().removeIf(k -> k.tab == t);
+    }
 
     /** On close: what was in flight becomes "missing" and the read stays in the cache for when the sheet returns. */
     private void keepCrawls() {
@@ -1931,7 +1941,7 @@ final class ImagePicker {
                     : order == 1 ? Long.compare(b.bytes, a.bytes) : Long.compare(a.bytes, b.bytes));
         }
         // What the filter hid can't be downloaded without the person seeing it; what's checked on other pages stays.
-        if (large || type != 0) {
+        if ((large || type != 0) && !chosen.isEmpty()) {
             Set<PageImage> hidden = new java.util.HashSet<>(all);
             shown.forEach(hidden::remove);
             chosen.removeAll(hidden);
@@ -2850,6 +2860,7 @@ final class ImagePicker {
         private PageImage infoPic;
         private boolean infoRoomy;
         private String infoSize = "";
+        private String infoDims = "";
         private String boundTag, boundInfo, boundDesc;
         /** Width from which the resolution fits next to the badge, calculated once per cell. */
         private final int roomyW = dp(200);
@@ -3130,13 +3141,14 @@ final class ImagePicker {
             // The resolution only goes in where there's width left next to the ✓.
             boolean roomy = getLayoutParams() != null && getLayoutParams().width >= roomyW;
             String infoText;
-            if (pic == infoPic && roomy == infoRoomy && size.equals(infoSize)) {
+            if (pic == infoPic && roomy == infoRoomy && size.equals(infoSize) && pic.dims.equals(infoDims)) {
                 infoText = boundInfo;
             } else {
                 infoText = roomy && !pic.dims.isEmpty() ? (size.isEmpty() ? pic.dims : size + " · " + pic.dims) : size;
                 infoPic = pic;
                 infoRoomy = roomy;
                 infoSize = size;
+                infoDims = pic.dims;
             }
             if (!infoText.equals(boundInfo)) {
                 boundInfo = infoText;
@@ -3321,7 +3333,8 @@ final class ImagePicker {
 
         void arrange(boolean keepPlace) {
             int top = keepPlace ? getScrollY() : 0;
-            for (Cell c : live.values()) {
+            // Last to first: the pool hands them back in order, so each cell gets the image it already had.
+            for (Cell c : live.descendingMap().values()) {
                 area.removeView(c);
                 pool.push(c);
             }

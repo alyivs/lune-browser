@@ -65,18 +65,22 @@ final class Reader {
                 function pic(a){for(var e=a,i=0;e&&i<7&&e!==document.body;e=e.parentElement,i++){var ims=e.querySelectorAll('img');if(!ims.length)continue;if(ims.length>2)return '';
                 for(var k=0;k<ims.length;k++){var m=ims[k],w=m.offsetWidth||0;if(w&&w<90)continue;var s=m.currentSrc||m.src||'';if(!/^https?:/.test(s))s=m.getAttribute('data-src')||'';
                 if(/^https?:/.test(s)&&!used[s]){used[s]=1;return s;}}return '';}return '';}
-                document.querySelectorAll('p').forEach(function(p){if(longp>=2)return;var tx=(p.innerText||p.textContent||'').trim();if(tx.length>200)longp++;});
+                var paragraphs=document.querySelectorAll('p');
+                for(var i=0;i<paragraphs.length&&longp<2;i++){
+                    var p=paragraphs[i],tx=(p.innerText||p.textContent||'').trim();if(tx.length>200)longp++;
+                }
                 // tryHeadlines already treats longp>=2 as an article: skip the link scan (and pic()'s ancestor walks) on those pages
                 if(longp>=2)return JSON.stringify({items:[],longp:longp});
-                document.querySelectorAll('a[href]').forEach(function(a){
-                if(out.length>=40)return;
-                if(!a.getClientRects().length||a.closest('nav,footer,[role=navigation],[class*=menu i],[id*=menu i]'))return;
+                var links=document.querySelectorAll('a[href]');
+                for(var i=0;i<links.length&&out.length<30;i++){
+                var a=links[i];
+                if(!a.getClientRects().length||a.closest('nav,footer,[role=navigation],[class*=menu i],[id*=menu i]'))continue;
                 var tx=(a.innerText||a.textContent||'').replace(/\\s+/g,' ').trim();
-                if(tx.length<25||tx.length>220)return;
-                var u=a.href;if(!/^https?:/.test(u))return;
-                try{var p=new URL(u);if(p.hostname!==location.hostname)return;if(/\\/(tag|author|user|login|register|search|category|section|topic|channel|videos?|photos)\\//i.test(p.pathname))return;}catch(e){return;}
-                if(seen[u])return;seen[u]=1;out.push([tx,u,pic(a)]);});
-                return JSON.stringify({items:out.slice(0,30),longp:longp});
+                if(tx.length<25||tx.length>220)continue;
+                var u=a.href;if(!/^https?:/.test(u))continue;
+                try{var p=new URL(u);if(p.hostname!==location.hostname)continue;if(/\\/(tag|author|user|login|register|search|category|section|topic|channel|videos?|photos)\\//i.test(p.pathname))continue;}catch(e){continue;}
+                if(seen[u])continue;seen[u]=1;out.push([tx,u,pic(a)]);}
+                return JSON.stringify({items:out,longp:longp});
                 })();
                 """;
 

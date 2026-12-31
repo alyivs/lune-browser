@@ -48,25 +48,17 @@ final class FilterLists {
     private static final int MAX_BYTES = 24 * 1024 * 1024;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private static final AtomicBoolean BUSY = new AtomicBoolean();
-    private static Handler main;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
     /** Files of each list already read (only the enabled ones): toggling a list recombines from here, without re-reading everything from disk. */
-    private static final String[][] BLOCK_CACHE = new String[URLS.length][];
-    private static final String[][] ALLOW_CACHE = new String[URLS.length][];
-    private static final String[][] HIDE_CACHE = new String[URLS.length][];
+    private static final HostSet.Source[] BLOCK_CACHE = new HostSet.Source[URLS.length];
+    private static final HostSet.Source[] ALLOW_CACHE = new HostSet.Source[URLS.length];
     /** Last combination of lists already merged: toggling back reuses it without rebuilding millions of hosts. */
     private static final ExecutorService HOST_IO = Executors.newSingleThreadExecutor();
     private static volatile int mergedMask = -1;
-    private static volatile Set<String> mergedBlock;
-    private static volatile Set<String> mergedAllow;
+    private static volatile HostSet mergedBlock;
+    private static volatile HostSet mergedAllow;
     private static volatile int cosmeticMask = -1;
     private static volatile Cosmetic mergedCosmetic;
-
-    private static synchronized Handler mainHandler() {
-        if (main == null) {
-            main = new Handler(Looper.getMainLooper());
-        }
-        return main;
-    }
 
     private FilterLists() {
     }
@@ -195,7 +187,7 @@ final class FilterLists {
 
     private static void post(Done done, int updated, int failed) {
         if (done != null) {
-            mainHandler().post(() -> done.onDone(updated, failed));
+            MAIN.post(() -> done.onDone(updated, failed));
         }
     }
 
@@ -229,12 +221,11 @@ final class FilterLists {
     private static synchronized void invalidateList(int i) {
         BLOCK_CACHE[i] = null;
         ALLOW_CACHE[i] = null;
-        HIDE_CACHE[i] = null;
         mergedMask = -1;
         mergedBlock = null;
         mergedAllow = null;
+        // The visual rules in use stay at hand: they are the fallback if a file fails to read.
         cosmeticMask = -1;
-        mergedCosmetic = null;
     }
 
     /** Reads only the files not yet cached; disabled lists release their cache. Returns whether anything changed. */
@@ -242,24 +233,19 @@ final class FilterLists {
         boolean changed = false;
         for (int i = 0; i < URLS.length; i++) {
             if (!on[i]) {
-                if (BLOCK_CACHE[i] != null || ALLOW_CACHE[i] != null || HIDE_CACHE[i] != null) {
+                if (BLOCK_CACHE[i] != null || ALLOW_CACHE[i] != null) {
                     changed = true;
                 }
                 BLOCK_CACHE[i] = null;
                 ALLOW_CACHE[i] = null;
-                HIDE_CACHE[i] = null;
                 continue;
             }
             if (BLOCK_CACHE[i] == null) {
-                BLOCK_CACHE[i] = readArray(blockFile(context, i));
+                BLOCK_CACHE[i] = readHosts(blockFile(context, i));
                 changed = true;
             }
             if (ALLOW_CACHE[i] == null) {
-                ALLOW_CACHE[i] = readArray(allowFile(context, i));
-                changed = true;
-            }
-            if (COSMETIC[i] && HIDE_CACHE[i] == null) {
-                HIDE_CACHE[i] = readArray(hideFile(context, i));
+                ALLOW_CACHE[i] = readHosts(allowFile(context, i));
                 changed = true;
             }
         }
@@ -267,27 +253,24 @@ final class FilterLists {
     }
 
     private static void load(Context context) {
-        boolean[] on = new boolean[URLS.length];
+        final boolean[] on = new boolean[URLS.length];
         int mask = 0;
+        int hideMask = 0;
         for (int i = 0; i < URLS.length; i++) {
             on[i] = enabled(context, i);
             if (on[i]) {
                 mask |= 1 << i;
+                if (COSMETIC[i]) {
+                    hideMask |= 1 << i;
+                }
             }
         }
-        if (ensureCaches(context, on)) {
-            mergedMask = -1;
-            mergedBlock = null;
-            mergedAllow = null;
-            cosmeticMask = -1;
-            mergedCosmetic = null;
-        }
-        final boolean[] flags = on;
         final int m = mask;
-        // Domains load alongside the visual rules, which take longer (fixed thread, without creating one per load).
-        java.util.concurrent.Future<?> hosts = HOST_IO.submit(() -> loadHosts(context, flags, m));
+        // Domains are read and merged alongside the visual rules, which take longer and don't wait for the
+        // domain files (fixed thread, without creating one per load).
+        java.util.concurrent.Future<?> hosts = HOST_IO.submit(() -> loadHosts(context, on, m));
         try {
-            loadCosmetic(context, flags, m);
+            loadCosmetic(context, on, hideMask);
         } finally {
             try {
                 hosts.get();
@@ -306,23 +289,20 @@ final class FilterLists {
         long bytes = 0;
         for (int i = 0; i < URLS.length; i++) {
             if (COSMETIC[i] && on[i]) {
-                // The cached lines already say how much there is to read: no stat per list just to size the table.
-                String[] arr = HIDE_CACHE[i];
-                bytes += arr != null ? (long) arr.length * 24 : hideFile(context, i).length();
+                bytes += hideFile(context, i).length();
             }
         }
         // Size already estimated: avoids rebuilding the table several times when reading large lists.
         Set<String> rules = new HashSet<>((int) Math.min(1 << 22, bytes / 24 + 16));
+        boolean complete = true;
         for (int i = 0; i < URLS.length; i++) {
-            if (!COSMETIC[i] || !on[i]) {
-                continue;
+            if (COSMETIC[i] && on[i]) {
+                complete &= readInto(hideFile(context, i), rules::add);
             }
-            String[] arr = HIDE_CACHE[i];
-            if (arr != null) {
-                for (String rule : arr) {
-                    rules.add(rule);
-                }
-            }
+        }
+        if (!complete && mergedCosmetic != null) {
+            // A file failed to read: the rules already in use stay, and the next load tries again.
+            return;
         }
         Cosmetic cosmetic = new Cosmetic();
         for (String rule : rules) {
@@ -330,68 +310,54 @@ final class FilterLists {
         }
         Cosmetic finished = cosmetic.finish();
         mergedCosmetic = finished;
-        cosmeticMask = mask;
+        cosmeticMask = complete ? mask : -1;
         AdBlocker.setCosmetic(finished);
     }
 
-    private static void loadHosts(Context context, boolean[] on, int mask) {
+    private static synchronized void loadHosts(Context context, boolean[] on, int mask) {
+        if (ensureCaches(context, on)) {
+            mergedMask = -1;
+            mergedBlock = null;
+            mergedAllow = null;
+        }
         if (mergedMask == mask && mergedBlock != null) {
             AdBlocker.setLists(mergedBlock, mergedAllow);
             return;
         }
-        // The cached arrays already give the exact amount of lines to merge: sizing for it avoids rehashing the
-        // whole set in the middle of the startup (the file-length guess fell short and forced one resize).
-        long lines = 0;
-        long allowLines = 0;
-        for (int i = 0; i < URLS.length; i++) {
-            if (on[i] && BLOCK_CACHE[i] != null) {
-                lines += BLOCK_CACHE[i].length;
-            }
-            if (on[i] && ALLOW_CACHE[i] != null) {
-                allowLines += ALLOW_CACHE[i].length;
-            }
-        }
-        Set<String> block = new HashSet<>((int) Math.min(1 << 22, lines * 4 / 3 + 16));
-        Set<String> allow = new HashSet<>((int) Math.min(1 << 22, allowLines * 4 / 3 + 16));
-        for (int i = 0; i < URLS.length; i++) {
-            if (!on[i]) {
-                continue;
-            }
-            String[] b = BLOCK_CACHE[i];
-            if (b != null) {
-                for (String host : b) {
-                    block.add(host);
-                }
-            }
-            String[] a = ALLOW_CACHE[i];
-            if (a != null) {
-                for (String host : a) {
-                    allow.add(host);
-                }
-            }
-        }
+        // Lists turned off were already dropped from the caches: only the enabled ones are joined.
+        HostSet block = new HostSet(BLOCK_CACHE);
+        HostSet allow = new HostSet(ALLOW_CACHE);
         mergedBlock = block;
         mergedAllow = allow;
         mergedMask = mask;
         AdBlocker.setLists(block, allow);
     }
 
-    private static String[] readArray(File f) {
+    private static HostSet.Source readHosts(File f) {
+        HostSet.Builder out = new HostSet.Builder();
+        readInto(f, out::add);
+        return out.finish();
+    }
+
+    /**
+     * The visual rules go straight into the set: their raw lines aren't kept once Cosmetic is built.
+     * Returns false if the file exists but couldn't be read to the end.
+     */
+    private static boolean readInto(File f, java.util.function.Consumer<String> out) {
         if (!f.exists()) {
-            return new String[0];
+            return true;
         }
-        int cap = (int) Math.min(1 << 20, Math.max(16L, f.length() / 20L));
-        java.util.ArrayList<String> out = new java.util.ArrayList<>(cap);
         try (BufferedReader r = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8), 1 << 16)) {
             String line;
             while ((line = r.readLine()) != null) {
                 if (!line.isEmpty()) {
-                    out.add(line);
+                    out.accept(line);
                 }
             }
+            return true;
         } catch (IOException ignored) {
+            return false;
         }
-        return out.toArray(new String[0]);
     }
 
     private static void download(Context context, int i) throws IOException {

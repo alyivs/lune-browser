@@ -2,7 +2,11 @@ package app.lune;
 
 import android.content.Context;
 import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.TextView;
+
+import java.util.List;
 
 /** Colors and screen pieces used throughout the app. */
 final class Ui {
@@ -274,6 +278,34 @@ final class Ui {
             dpRes = r;
         }
         return Math.round(v * dpDensity);
+    }
+
+    /** Keeps unchanged children attached and moves reused children before inserting them. */
+    static void syncChildren(ViewGroup parent, List<View> desired) {
+        int same = 0;
+        while (same < desired.size() && parent.getChildAt(same) == desired.get(same)) {
+            same++;
+        }
+        if (same == desired.size() && same == parent.getChildCount()) {
+            return;
+        }
+        // Only what left goes away: opening or closing one tab doesn't detach and lay out all the others.
+        java.util.Set<View> stays = new java.util.HashSet<>(desired);
+        for (int i = parent.getChildCount() - 1; i >= same; i--) {
+            if (!stays.contains(parent.getChildAt(i))) {
+                parent.removeViewAt(i);
+            }
+        }
+        for (int i = same; i < desired.size(); i++) {
+            View child = desired.get(i);
+            if (parent.getChildAt(i) == child) {
+                continue;
+            }
+            if (child.getParent() == parent) {
+                parent.removeView(child);
+            }
+            parent.addView(child, i);
+        }
     }
 
     static TextView label(Context c, String text, int size, int color) {

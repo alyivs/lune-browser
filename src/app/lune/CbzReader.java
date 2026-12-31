@@ -119,6 +119,8 @@ final class CbzReader {
     private HorizontalScrollView thumbScroll;
     private LinearLayout thumbStrip;
     private Bitmap bitmap;
+    /** Page the bitmap above belongs to. */
+    private File bitmapFile;
     private ScaleGestureDetector scaler;
     private GestureDetector gestures;
     private float fitScale = 1f;
@@ -509,6 +511,7 @@ final class CbzReader {
         File f = images.get(target);
         int token = ++loadToken;
         index = target;
+        trimPrefetched();
         Bitmap ready = prefetched.remove(f);
         if (ready != null) {
             applyPage(ready, direction);
@@ -610,26 +613,39 @@ final class CbzReader {
                     return;
                 }
                 prefetched.put(f, decoded);
-                for (java.util.Iterator<Map.Entry<File, Bitmap>> it = prefetched.entrySet().iterator(); it.hasNext(); ) {
-                    Map.Entry<File, Bitmap> entry = it.next();
-                    Integer at = positions.get(entry.getKey());
-                    if (at == null || !near(at)) {
-                        entry.getValue().recycle();
-                        it.remove();
-                    }
-                }
+                trimPrefetched();
             });
         });
+    }
+
+    /** Lets go of the ready pages that are no longer neighbors of the current one. */
+    private void trimPrefetched() {
+        for (java.util.Iterator<Map.Entry<File, Bitmap>> it = prefetched.entrySet().iterator(); it.hasNext(); ) {
+            Map.Entry<File, Bitmap> entry = it.next();
+            Integer at = positions.get(entry.getKey());
+            if (at == null || !near(at)) {
+                entry.getValue().recycle();
+                it.remove();
+            }
+        }
     }
 
     private void applyPage(Bitmap next, int direction) {
         final int at = index;
         POS_IO.execute(() -> posPrefs.edit().putInt(key, at).apply());
         Bitmap old = bitmap;
+        File oldFile = bitmapFile;
         bitmap = next;
+        bitmapFile = images.get(at);
         image.setImageBitmap(bitmap);
         if (old != null) {
-            old.recycle();
+            // The page just left is now a neighbor: it is kept as one instead of being thrown away and decoded again.
+            Integer oldAt = positions.get(oldFile);
+            if (oldAt != null && oldAt != at && near(oldAt) && !prefetched.containsKey(oldFile)) {
+                prefetched.put(oldFile, old);
+            } else {
+                old.recycle();
+            }
         }
         showInfo();
         fit();

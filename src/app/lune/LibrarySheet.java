@@ -268,7 +268,7 @@ final class LibrarySheet {
 
     /** Null until they arrive from the other thread. */
     private List<Store.HistoryEntry> history;
-    private List<Dl.Item> legacy;
+    private final List<Dl.Item> legacy = new ArrayList<>();
     private String signature = "";
     private String queryText = "";
     private int tab;
@@ -445,8 +445,11 @@ final class LibrarySheet {
         BrowserSheets.presentBottomSheet(dialog, root);
         sky.rise();
         blurBehind();
-        // The neighbors are ready on the next frame, without waiting for the whole animation.
-        MAIN.post(this::prepareAll);
+        // The history is read right away, but the neighbors are only built once the opening animations end: even
+        // invisible, their lists were laid out row by row in the middle of them. Whoever goes there before that
+        // (swipe, tap on the name, back gesture) goes through prepareAll first.
+        askHistory();
+        MAIN.postDelayed(this::prepareAll, 900L);
     }
 
     /** The page is blurred behind the sheet, like in the download-images one. */
@@ -561,6 +564,15 @@ final class LibrarySheet {
         action.setOnClickListener(v -> run.run());
     }
 
+    private boolean historyAsked;
+
+    private void askHistory() {
+        if (!historyAsked) {
+            historyAsked = true;
+            loadHistory();
+        }
+    }
+
     private void loadHistory() {
         Context app = context.getApplicationContext();
         WORK.execute(() -> {
@@ -569,19 +581,6 @@ final class LibrarySheet {
                 history = loaded;
                 if (!closed) {
                     pages[HISTORY].render(true);
-                }
-            });
-        });
-    }
-
-    private void loadLegacy() {
-        Context app = context.getApplicationContext();
-        IMAGES.execute(() -> {
-            List<Dl.Item> loaded = legacyItems(app);
-            MAIN.post(() -> {
-                legacy = loaded;
-                if (!closed) {
-                    pages[DOWNLOADS].render(true);
                 }
             });
         });
@@ -679,9 +678,7 @@ final class LibrarySheet {
             returning = query().isEmpty();
             render(false);
             if (index == HISTORY) {
-                loadHistory();
-            } else if (index == DOWNLOADS) {
-                loadLegacy();
+                askHistory();
             }
         }
 
@@ -710,7 +707,7 @@ final class LibrarySheet {
             if (index == tab) {
                 nameTab();
             }
-            boolean loading = index == HISTORY ? history == null : index == DOWNLOADS && legacy == null;
+            boolean loading = index == HISTORY && history == null;
             if (returning) {
                 goBack(loading);
             }
@@ -908,9 +905,7 @@ final class LibrarySheet {
             r.title = prettyUrl(h.url, r.host, false);
         }
         r.iconKey = r.host;
-        if (h.time > 0) {
-            r.side = when(h.time);
-        }
+        // The time is formatted when the row is bound: a search redraws the list and only a few rows are visible.
         return r;
     }
 
@@ -1936,6 +1931,8 @@ final class LibrarySheet {
         } catch (java.io.IOException | RuntimeException ignored) {
         }
         if (b != null) {
+            // Sent to the GPU ahead of time, instead of on the scroll frame that first draws it.
+            b.prepareToDraw();
             THUMB_CACHE.put(it.thumb, b);
         }
         return b;
@@ -2010,6 +2007,7 @@ final class LibrarySheet {
             }
             try {
                 Bitmap b = resolver.loadThumbnail(Uri.parse(key), size, null);
+                b.prepareToDraw();
                 THUMB_CACHE.put(key, b);
                 MAIN.post(() -> {
                     if (key.equals(h.loadingPicKey)) {
@@ -2440,11 +2438,6 @@ final class LibrarySheet {
             ic[i] = icons.get(i);
         }
         LongPressSheet.menu(context, it.name, ic, names.toArray(new String[0]), runs.toArray(new Runnable[0]));
-    }
-
-    /** What was downloaded by DownloadManager before the browser had its own downloads. */
-    private static List<Dl.Item> legacyItems(Context context) {
-        return new ArrayList<>();
     }
 
     // ---- Pieces ----

@@ -14,6 +14,9 @@ final class MoonDot extends View {
     private static final int[] PHASES = {R.drawable.moon_0, R.drawable.moon_1, R.drawable.moon_2, R.drawable.moon_3, R.drawable.moon_4, R.drawable.moon_5};
     private static final int[] THEME_PHASE = {1, 3, 5, 2, 0, 4};
     private static final Bitmap[] SMALL = new Bitmap[PHASES.length];
+    /** Full-size faces: the dial asks for them on every drag frame. Soft, so low memory can take them back. */
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static final java.lang.ref.SoftReference<Bitmap>[] FULL = new java.lang.ref.SoftReference[PHASES.length];
 
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF box = new RectF();
@@ -38,8 +41,9 @@ final class MoonDot extends View {
     /** The moon from a thin crescent (0) to almost full (5), in shades of gray to be tinted. */
     static Bitmap phase(Context c, int level, boolean small) {
         int i = Math.max(0, Math.min(PHASES.length - 1, level));
-        if (small && SMALL[i] != null) {
-            return SMALL[i];
+        Bitmap kept = small ? SMALL[i] : FULL[i] == null ? null : FULL[i].get();
+        if (kept != null) {
+            return kept;
         }
         BitmapFactory.Options o = new BitmapFactory.Options();
         o.inScaled = false;
@@ -47,6 +51,8 @@ final class MoonDot extends View {
         Bitmap b = BitmapFactory.decodeResource(c.getResources(), PHASES[i], o);
         if (small) {
             SMALL[i] = b;
+        } else {
+            FULL[i] = new java.lang.ref.SoftReference<>(b);
         }
         return b;
     }

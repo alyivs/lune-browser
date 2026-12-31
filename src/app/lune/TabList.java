@@ -32,6 +32,7 @@ final class TabList extends LinearLayout {
     private String drawn = "";
     /** Rows already built per tab ({face, View}): only recreates the one whose title/state changed. */
     private final java.util.IdentityHashMap<Tab, Object[]> kept = new java.util.IdentityHashMap<>();
+    private final java.util.ArrayList<Tab> drawnTabs = new java.util.ArrayList<>();
     /** Reused row list and signature: they used to be allocated on every update. */
     private final java.util.ArrayList<View> want = new java.util.ArrayList<>();
     /** Label/host read in the signature pass, handed to row() so a rebuilt row does not read them again. */
@@ -122,17 +123,11 @@ final class TabList extends LinearLayout {
             lbls.add(lbl);
             hosts.add(host);
         }
-        if (Tab.sigEq(sig, drawn)) {
+        if (!Tab.updateViewCache(drawnTabs, tabs, kept) && Tab.sigEq(sig, drawn)) {
             return;
         }
         drawn = sig.toString();
         fillSessions();
-        java.util.Iterator<Tab> it = kept.keySet().iterator();
-        while (it.hasNext()) {
-            if (!tabs.contains(it.next())) {
-                it.remove();
-            }
-        }
         want.clear();
         View activeRow = null;
         int at = 0;
@@ -161,31 +156,7 @@ final class TabList extends LinearLayout {
                 activeRow = r;
             }
         }
-        boolean same = rows.getChildCount() == want.size();
-        if (same) {
-            for (int i = 0; i < want.size(); i++) {
-                if (rows.getChildAt(i) != want.get(i)) {
-                    same = false;
-                    break;
-                }
-            }
-        }
-        if (!same) {
-            if (rows.getChildCount() == want.size()) {
-                // Same number of rows: replaces only the changed row, without resetting the scroll or reattaching the rest.
-                for (int i = 0; i < want.size(); i++) {
-                    if (rows.getChildAt(i) != want.get(i)) {
-                        rows.removeViewAt(i);
-                        rows.addView(want.get(i), i);
-                    }
-                }
-            } else {
-                rows.removeAllViews();
-                for (View r : want) {
-                    rows.addView(r);
-                }
-            }
-        }
+        Ui.syncChildren(rows, want);
         int visible = Math.min(MAX_ROWS, Math.max(1, tabs.size()));
         int height = dp(16) + visible * dp(ROW_DP + 10);
         ViewGroup.LayoutParams lp = scroll.getLayoutParams();

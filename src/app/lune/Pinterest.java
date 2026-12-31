@@ -529,7 +529,7 @@ final class Pinterest {
             if (ok() && n != tab.pinCount) {
                 tab.act.runOnUiThread(() -> {
                     tab.pinCount = n;
-                    tab.act.changed(tab);
+                    tab.act.barChanged(tab);
                 });
             }
         }
@@ -542,7 +542,7 @@ final class Pinterest {
                 tab.act.runOnUiThread(() -> {
                     if (tab.pinBoardProgress != v) {
                         tab.pinBoardProgress = v;
-                        tab.act.changed(tab);
+                        tab.act.barChanged(tab);
                     }
                 });
             }
@@ -554,7 +554,7 @@ final class Pinterest {
             if (ok()) {
                 tab.act.runOnUiThread(() -> {
                     tab.pinBoardReady = Math.max(0, n);
-                    tab.act.changed(tab);
+                    tab.act.barChanged(tab);
                 });
             }
         }
@@ -565,7 +565,7 @@ final class Pinterest {
             if (ok()) {
                 tab.act.runOnUiThread(() -> {
                     tab.pinAuto = on == 1;
-                    tab.act.changed(tab);
+                    tab.act.barChanged(tab);
                 });
             }
         }
@@ -576,7 +576,7 @@ final class Pinterest {
             if (ok()) {
                 tab.act.runOnUiThread(() -> {
                     tab.pinBoard = on == 1;
-                    tab.act.changed(tab);
+                    tab.act.barChanged(tab);
                 });
             }
         }
@@ -587,7 +587,7 @@ final class Pinterest {
             if (ok()) {
                 tab.act.runOnUiThread(() -> {
                     tab.pinSheet = open;
-                    tab.act.changed(tab);
+                    tab.act.barChanged(tab);
                 });
             }
         }

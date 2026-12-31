@@ -446,6 +446,8 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
     }
 
     private void buildUi() {
+        addrFavs = null;
+        addrFavIcons.clear();
         hideModeCache = -1;
         topBtnViews = null;
         siteIconKey = "";
@@ -774,7 +776,8 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
         // With the bottom bar on, tabs and menu live down there (like in browser/); otherwise they stay up here.
         final boolean navOn = Store.flag(this, "navbar", true);
         TextView menuBtn = Ui.button(this, "⋮", 24, this::showMenu);
-        UpdateCheck.check(this);
+        // Only after the first moments: the request's thread would compete with the first frame.
+        ui.postDelayed(() -> UpdateCheck.check(this), 1500);
         // holding the three dots goes straight to settings
         menuBtn.setOnLongClickListener(v -> {
             v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
@@ -1274,34 +1277,16 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
                 fh.setGravity(Gravity.START);
                 fh.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), 0, Ui.dp(this, 6));
                 rows.addView(fh);
-                LinearLayout strip = new LinearLayout(this);
-                strip.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 4));
-                for (String[] f : fv) {
-                    String fhost = Tab.noWww(Tab.host(f[0]));
-                    LinearLayout cell = new LinearLayout(this);
-                    cell.setOrientation(LinearLayout.VERTICAL);
-                    cell.setGravity(Gravity.CENTER_HORIZONTAL);
-                    cell.addView(siteIcon(fhost, "▣", false), new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
-                    TextView nm = Ui.label(this, f[1].isEmpty() ? fhost : f[1], 10, Ui.DIM);
-                    nm.setSingleLine();
-                    nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    nm.setPadding(0, Ui.dp(this, 4), 0, 0);
-                    cell.addView(nm, new LinearLayout.LayoutParams(Ui.dp(this, 58), -2));
-                    cell.setOnClickListener(v -> open(f[0]));
-                    cell.setOnLongClickListener(v -> {
-                        v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                        askUnfav(null, f[0]);
-                        return true;
-                    });
-                    Ui.press(cell);
-                    LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(Ui.dp(this, 66), -2);
-                    strip.addView(cell, cl);
+                if (!addrFavsFresh()) {
+                    if (addrFavs != null) {
+                        collectRows(addrFavs);
+                    }
+                    addrFavs = addrFavStrip(fv);
+                    addrFavsVer = Store.favVersion();
+                    addrFavsTheme = Ui.theme;
                 }
-                android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
-                hs.setHorizontalScrollBarEnabled(false);
-                hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
-                hs.addView(strip);
-                rows.addView(hs, new LinearLayout.LayoutParams(-1, -2));
+                addrFavs.scrollTo(0, 0);
+                rows.addView(addrFavs, new LinearLayout.LayoutParams(-1, -2));
             }
             TextView h = Ui.label(this, "where i've been", 13, Ui.DIM);
             h.setGravity(Gravity.START);
@@ -1330,6 +1315,62 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
             }
         });
         ui.postDelayed(pendingWeb, 40);
+    }
+
+    /** Favorites strip of the empty address panel: kept between openings, because it was rebuilt while the keyboard was rising. */
+    private android.widget.HorizontalScrollView addrFavs;
+    private final java.util.HashMap<String, SiteIconView> addrFavIcons = new java.util.HashMap<>();
+    private int addrFavsVer;
+    private int addrFavsTheme;
+
+    /** The kept strip still shows today's favorites, theme and icons (one that didn't arrive is asked for again). */
+    private boolean addrFavsFresh() {
+        if (addrFavs == null || addrFavsVer != Store.favVersion() || addrFavsTheme != Ui.theme) {
+            return false;
+        }
+        for (java.util.Map.Entry<String, SiteIconView> e : addrFavIcons.entrySet()) {
+            android.graphics.drawable.Drawable d = e.getValue().iv.getDrawable();
+            android.graphics.Bitmap now = Favicons.peek(e.getKey());
+            if (now == null || !(d instanceof android.graphics.drawable.BitmapDrawable)
+                    || ((android.graphics.drawable.BitmapDrawable) d).getBitmap() != now) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private android.widget.HorizontalScrollView addrFavStrip(java.util.List<String[]> fv) {
+        addrFavIcons.clear();
+        LinearLayout strip = new LinearLayout(this);
+        strip.setPadding(Ui.dp(this, 12), 0, Ui.dp(this, 12), Ui.dp(this, 4));
+        for (String[] f : fv) {
+            String fhost = Tab.noWww(Tab.host(f[0]));
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.VERTICAL);
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            SiteIconView icon = (SiteIconView) siteIcon(fhost, "▣", false);
+            addrFavIcons.put(fhost, icon);
+            cell.addView(icon, new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46)));
+            TextView nm = Ui.label(this, f[1].isEmpty() ? fhost : f[1], 10, Ui.DIM);
+            nm.setSingleLine();
+            nm.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            nm.setPadding(0, Ui.dp(this, 4), 0, 0);
+            cell.addView(nm, new LinearLayout.LayoutParams(Ui.dp(this, 58), -2));
+            cell.setOnClickListener(v -> open(f[0]));
+            cell.setOnLongClickListener(v -> {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                askUnfav(null, f[0]);
+                return true;
+            });
+            Ui.press(cell);
+            LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(Ui.dp(this, 66), -2);
+            strip.addView(cell, cl);
+        }
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        hs.addView(strip);
+        return hs;
     }
 
     /** Circle with the site icon; until it arrives (or if it doesn't exist), shows the initial or the symbol. */
@@ -1584,6 +1625,9 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
         // Back to front: each row leaves its parent before going to the pool (addView doesn't accept a child with a parent).
         for (int i = g.getChildCount() - 1; i >= 0; i--) {
             View v = g.getChildAt(i);
+            if (v == addrFavs) {
+                continue;
+            }
             if (v.getTag() instanceof Row) {
                 g.removeViewAt(i);
                 rowPool.add((Row) v.getTag());
@@ -2167,11 +2211,14 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
             List<Tab> prevList = prev.incognito ? anonTabs : tabs;
             if (prevList.contains(prev) && prevList.size() > 1) {
                 prevList.remove(prev);
-                prev.destroy();
-                if (prev.incognito && anonTabs.isEmpty()) {
-                    endIncognito();
+                if (prev.web != null) {
+                    try {
+                        prev.web.stopLoading();
+                    } catch (RuntimeException ignored) {
+                        // A WebView provider failure must not interrupt selection or cleanup.
+                    }
                 }
-                count();
+                destroyAfterRedraw(prev);
                 toast("empty tab went away ✧");
             }
         }
@@ -2391,12 +2438,25 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
     /** Tabs already closed whose page is still going to be torn down. */
     private final List<Tab> dying = new ArrayList<>();
 
-    /** The incognito profile only wipes itself with no live page: tears down the ones that were queued first. */
-    private void endIncognito() {
+    private void destroyAfterRedraw(Tab t) {
+        dying.add(t);
+        ui.postDelayed(() -> {
+            if (dying.remove(t)) {
+                t.destroy();
+            }
+        }, 250);
+    }
+
+    private void destroyQueuedTabs() {
         for (Tab x : dying) {
             x.destroy();
         }
         dying.clear();
+    }
+
+    /** The incognito profile only wipes itself with no live page: tears down the ones that were queued first. */
+    private void endIncognito() {
+        destroyQueuedTabs();
         Incognito.end();
     }
 
@@ -2429,12 +2489,7 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
                 t.web.evaluateJavascript("(function(){document.querySelectorAll('video,audio').forEach(function(x){x.pause();});})()", null);
                 t.web.onPause();
             }
-            dying.add(t);
-            ui.postDelayed(() -> {
-                if (dying.remove(t)) {
-                    t.destroy();
-                }
-            }, 250);
+            destroyAfterRedraw(t);
         }
         if (was) {
             removeWeb();
@@ -3796,7 +3851,7 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
         updateQuick();
         starBtn.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
         toast(on ? "favorites in sight ✧" : "favorites hidden ✧");
-        if (on && Store.favs(this).isEmpty()) {
+        if (on && Store.favCount(this) == 0) {
             toast("no favorites yet: hold the star on a site ✧");
         }
     }
@@ -3998,7 +4053,14 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
     }
 
     void changed(Tab t) {
-        refreshStrip();
+        if (t.incognito == (cur != null && cur.incognito)) {
+            refreshStrip();
+        }
+        barChanged(t);
+    }
+
+    /** Only the bar depends on this change (Pinterest counters): the tab strip stays as it is. */
+    void barChanged(Tab t) {
         if (t == cur && !address.hasFocus()) {
             setAddress(Tab.pretty(t.url));
         }
@@ -4013,7 +4075,7 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
         if (p >= 100) {
             t.historyNav = false;
         }
-        if (was != t.loading) {
+        if (was != t.loading && t.incognito == (cur != null && cur.incognito)) {
             refreshStrip();
         }
         if (t == cur) {
@@ -6725,7 +6787,7 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
         TextView title = Ui.label(this, cat == null ? "Settings" : cap(cat), sub0 ? 30 : 28, Ui.TEXT);
         title.setGravity(Gravity.START);
         title.setTypeface(Ui.serif());
-        TextView sub = Ui.label(this, sub0 ? "" : cat != null ? "what starts on or off" : "shield " + Shield.count(this) + " of " + Shield.KEYS.length + " · theme " + Ui.THEME_NAMES[Store.theme(this)] + " · " + Store.favs(this).size() + " favorites", 12, Ui.DIM);
+        TextView sub = Ui.label(this, sub0 ? "" : cat != null ? "what starts on or off" : "shield " + Shield.count(this) + " of " + Shield.KEYS.length + " · theme " + Ui.THEME_NAMES[Store.theme(this)] + " · " + Store.favCount(this) + " favorites", 12, Ui.DIM);
         sub.setGravity(Gravity.START);
         LinearLayout words = new LinearLayout(this);
         words.setOrientation(LinearLayout.VERTICAL);
@@ -9653,6 +9715,7 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
             Favicons.trim();
             Downloads.trim();
             LibrarySheet.trimThumbs();
+            ImagePicker.trim();
             Ui.trimBackdrops();
             Ui.trimProfiles();
             Pinterest.trim();
@@ -9734,6 +9797,7 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
     protected void onDestroy() {
         // Drops callbacks still queued (snapIdle, freezeRun, saveSoon, toasts...) that would run on a dead screen.
         ui.removeCallbacksAndMessages(null);
+        destroyQueuedTabs();
         if (celReceiver != null) {
             try {
                 unregisterReceiver(celReceiver);
@@ -9743,6 +9807,7 @@ public final class MainActivity extends Activity implements ImagePicker.Host {
         for (Tab t : allTabs()) {
             t.destroy();
         }
+        DownloadNotice.forget(this);
         super.onDestroy();
     }
 

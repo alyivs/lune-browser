@@ -391,8 +391,10 @@ function scan(){
     else if(b.dataset.id!==g[1]){b.dataset.id=g[1];paint(b,done().indexOf(g[1])>=0?'done':'get');}
     var n=card.querySelector('.nnh-pages');
     if(!n){n=document.createElement('span');n.className='nnh-pages';card.append(n);}
-    var count=pages[g[1]];
-    n.hidden=!count||!OPT.p;n.textContent=count?String(count):'';
+    var count=pages[g[1]],txt=count?String(count):'';
+    n.hidden=!count||!OPT.p;
+    // Writing even the same text is a mutation: it woke the observer below and rescanned every card forever.
+    if(n.textContent!==txt)n.textContent=txt;
   });
 }
 var s=document.createElement('style');
