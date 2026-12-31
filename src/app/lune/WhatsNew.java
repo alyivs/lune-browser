@@ -20,6 +20,7 @@ final class WhatsNew {
             {33, "Favorites can hide after you pick one (Settings › Appearance › favorites)."},
             {36, "This card now lists only what you haven't seen yet."},
             {37, "Pages can now be translated into French and German (hold Translate in the menu)."},
+            {38, "Lighter tabs, ad blocker, reader and translation, and comic pages turn back without loading again."},
     };
     private static final int SHOWN_MS = 8000;
 
